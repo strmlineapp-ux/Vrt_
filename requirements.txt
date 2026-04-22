@@ -1,0 +1,6 @@
+psutil
+fastapi
+uvicorn
+PyYAML
+httpx
+cryptography

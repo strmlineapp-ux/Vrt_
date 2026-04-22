@@ -1,0 +1,34 @@
+# .gitignore
+# VRT_ Ecosystem - Git Ignore Rules
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+venv/
+.env
+.vscode/
+
+# Models (Large Binary Files)
+models/
+*.gguf
+*.bin
+
+# Data & Persistence
+vault/
+*.db
+*.sqlite
+
+# Playground & Scratchpad
+scratch/
+temp_*.py
+*_deprecated.py
+
+# Logs
+logs/
+*.log
+vrt_system.log
+
+# OS
+.DS_Store
+Thumbs.db
