@@ -1,0 +1,48 @@
+{
+    "hardware_tiers": {
+        "low": {
+            "max_vram_gb": 8,
+            "recommended_speed": {
+                "model": "Llama-4-Nano-3B",
+                "label": "Recommended: Speed ⚡",
+                "size_gb": 3.0
+            },
+            "recommended_intelligence": {
+                "model": "Mistral-Nemo-12B-Q2_K",
+                "label": "Recommended: Intelligence 💎",
+                "size_gb": 6.0
+            }
+        },
+        "medium": {
+            "min_vram_gb": 16,
+            "max_vram_gb": 32,
+            "recommended_speed": {
+                "model": "Llama-4-Scout-8B",
+                "label": "Recommended: Speed ⚡",
+                "size_gb": 8.0
+            },
+            "recommended_intelligence": {
+                "model": "Gemma-4-26B-Q4_K_M",
+                "label": "Recommended: Intelligence 💎",
+                "size_gb": 18.0
+            }
+        },
+        "high": {
+            "min_vram_gb": 64,
+            "recommended_speed": {
+                "model": "Gemma-4-26B-Q8_0",
+                "label": "Recommended: Speed ⚡",
+                "size_gb": 30.0
+            },
+            "recommended_intelligence": {
+                "model": "Llama-4-Maverick-400B-MoE",
+                "label": "Recommended: Intelligence 💎",
+                "size_gb": 120.0
+            }
+        }
+    },
+    "cloud_defaults": {
+        "speed": "gpt-4o-mini",
+        "intelligence": "gpt-4o"
+    }
+}

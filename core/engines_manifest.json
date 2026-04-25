@@ -1,0 +1,12 @@
+{
+    "ollama": {
+        "current_stable": "0.1.32",
+        "download_url": "https://ollama.com/download",
+        "binary_name": "ollama"
+    },
+    "llama_cpp": {
+        "current_stable": "b3002",
+        "download_url": "https://github.com/ggerganov/llama.cpp/releases",
+        "binary_name": "llama-server"
+    }
+}

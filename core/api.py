@@ -1,8 +1,16 @@
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import yaml
 import os
+from dotenv import load_dotenv
+from huggingface_hub import HfApi
+from PIL import Image
+import io
+import base64
+
+load_dotenv()
 
 app = FastAPI(title="VRT_ Core API")
 
@@ -14,6 +22,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.mount("/static", StaticFiles(directory="adapters/static"), name="static")
 
 CONFIG_PATH = 'config.yaml'
 
@@ -53,7 +63,10 @@ async def health_check():
                 
                 try:
                     # Llama.cpp servers usually have /health or we can just check the root
-                    response = await client.get(f"{url}/health", timeout=1.5)
+                    # Use dynamic timeout based on a default context size (e.g. 8k)
+                    from core.api import calculate_dynamic_timeout
+                    timeout = calculate_dynamic_timeout(8192)
+                    response = await client.get(f"{url}/health", timeout=timeout)
                     if response.status_code == 200:
                         agent_statuses[agent] = "online"
                     else:
@@ -102,6 +115,310 @@ async def get_setup_status():
         return {"setup_required": is_setup_required}
     except FileNotFoundError:
         return {"setup_required": True}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/setup/engines")
+async def get_engines_status():
+    """
+    Returns the lifecycle status of required inference engines.
+    Compares detected versions against the engines_manifest.json.
+    """
+    import json
+    from core.discovery import get_engine_status, get_binary_version
+    
+    try:
+        with open("core/engines_manifest.json", "r") as f:
+            manifest = json.load(f)
+        
+        installed_status = get_engine_status()
+        
+        # Power User Probe: Check Port 8080 for active llama-server
+        import httpx
+        try:
+            # Short timeout to avoid blocking the API
+            probe_resp = httpx.get("http://localhost:8080/health", timeout=0.5)
+            if probe_resp.status_code == 200:
+                # If Port 8080 is active, we treat llama_cpp as installed and active
+                if 'llama_cpp' in installed_status:
+                    installed_status['llama_cpp'] = 'installed'
+        except Exception:
+            pass
+
+        lifecycle_status = {}
+        
+        for engine_id, manifest_data in manifest.items():
+            binary_name = manifest_data["binary_name"]
+            is_installed = installed_status.get(engine_id) == "installed"
+            
+            if not is_installed:
+                lifecycle_status[engine_id] = {
+                    "state": "missing",
+                    "version": None,
+                    "latest": manifest_data["current_stable"],
+                    "needs_update": False,
+                    "action": "install"
+                }
+                continue
+            
+            current_version = get_binary_version(binary_name)
+            latest_version = manifest_data["current_stable"]
+            needs_update = current_version != latest_version if current_version else True
+            
+            lifecycle_status[engine_id] = {
+                "state": "installed",
+                "version": current_version,
+                "latest": latest_version,
+                "needs_update": needs_update,
+                "action": "update" if needs_update else "reinstall"
+            }
+            
+        return {
+            "status": "success",
+            "engines": lifecycle_status
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Engine lifecycle check failed: {str(e)}")
+
+@app.post("/setup/download-model")
+async def download_model(request: Request):
+    """
+    Downloads a model from HuggingFace Hub.
+    Expects JSON: {"repo_id": "...", "filename": "..."}
+    """
+    from core.preflight import SovereignPreflight
+    try:
+        data = await request.json()
+        repo_id = data.get("repo_id")
+        filename = data.get("filename")
+        
+        if not repo_id or not filename:
+            raise HTTPException(status_code=400, detail="Missing 'repo_id' or 'filename'")
+        
+        preflight = SovereignPreflight()
+        success, message = preflight.download_model(repo_id, filename)
+        
+        if success:
+            return {"status": "success", "message": message}
+        else:
+            raise HTTPException(status_code=500, detail=message)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/setup/warmup")
+async def warmup_engine(request: Request):
+    """
+    Triggers a warm-up inference check for the selected engine.
+    Expects JSON: {"provider": "ollama" | "llama_cpp"}
+    """
+    from core.preflight import SovereignPreflight
+    try:
+        data = await request.json()
+        provider = data.get("provider", "ollama")
+        
+        preflight = SovereignPreflight()
+        success, message = preflight.warmup_check(provider)
+        
+        if success:
+            return {"status": "success", "message": message}
+        else:
+            raise HTTPException(status_code=500, detail=message)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/setup/db-config")
+async def configure_db(request: Request):
+    """
+    Updates the DATABASE_URL in config.yaml.
+    Expects JSON: {"db_url": "..."}
+    """
+    try:
+        data = await request.json()
+        db_url = data.get("db_url")
+        if not db_url:
+            raise HTTPException(status_code=400, detail="Missing 'db_url'")
+        
+        with open(CONFIG_PATH, 'r') as f:
+            config = yaml.safe_load(f) or {}
+        
+        config['DATABASE_URL'] = db_url
+        
+        with open(CONFIG_PATH, 'w') as f:
+            yaml.dump(config, f, default_flow_style=False)
+            
+        return {"status": "success", "message": f"Database configured to {db_url}"}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/setup/provision")
+async def provision_engine(request: Request):
+    """
+    Triggers the installation of a specific inference engine.
+    """
+    from core.preflight import SovereignPreflight
+    try:
+        data = await request.json()
+        engine = data.get("engine")
+        force = data.get("force", False)
+        if not engine:
+            raise HTTPException(status_code=400, detail="Missing 'engine' parameter")
+        
+        preflight = SovereignPreflight()
+        success, message = preflight.provision_engine(engine, force=force)
+        
+        if success:
+            return {"status": "success", "message": message}
+        else:
+            raise HTTPException(status_code=500, detail=message)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/setup/verify-hf-token")
+async def verify_hf_token(request: Request):
+    """
+    Validates the Hugging Face token and saves it to .env.
+    """
+    try:
+        data = await request.json()
+        token = data.get("token")
+        if not token:
+            raise HTTPException(status_code=400, detail="Token is required")
+        
+        # Verify token using HfApi
+        api = HfApi()
+        api.whoami(token=token)
+        
+        # Save to .env
+        with open(".env", "w") as f:
+            f.write(f"HF_TOKEN={token}\n")
+            
+        return {"status": "success", "message": "Token verified and saved"}
+    except Exception as e:
+        raise HTTPException(status_code=401, detail=f"Invalid HF Token: {str(e)}")
+
+@app.get("/setup/catalog")
+async def get_model_catalog(engine: str = "llama_cpp"):
+    """
+    Agnostic Oracle: Merges resident models, SOTA leaderboard models (engine-aware),
+    and hardware-tier recommendations.
+    """
+    try:
+        import json
+        from core.system_info import VrtSystemInfo
+        from core.leaderboard import LeaderboardOracle
+        
+        # 1. Hardware Tiering
+        import platform
+        info = VrtSystemInfo()
+        vram = info.specs.unified_memory_gb
+        os_type = platform.system()
+        
+        with open("core/manifest.json", "r") as f:
+            manifest = json.load(f)
+        
+        tiers = manifest["hardware_tiers"]
+        selected_tier = "low"
+        if vram >= 64: selected_tier = "high"
+        elif vram >= 16: selected_tier = "medium"
+        
+        tier_data = tiers[selected_tier]
+        
+        # 2. Resident Model Discovery
+        from core.discovery import DiscoveryManager
+        discovery = DiscoveryManager()
+        resident_models = discovery.scan_resident_models()
+        
+        # 3. SOTA Oracle (Engine-Aware + Cloud Scout)
+        oracle = LeaderboardOracle()
+        
+        # 3. SOTA Oracle (Cloud Scout -> Baseline)
+        oracle = LeaderboardOracle()
+        
+        # Dynamic Cloud Scout (if token exists)
+        cloud_recs = oracle.get_cloud_scout_recommendations(os_type, vram)
+        
+        # Baseline recommendations from manifest
+        baseline_recs = oracle.get_baseline_recommendations(engine, vram, DiscoveryManager.engine_to_format(engine))
+        
+        # Merge and deduplicate
+        consolidated_sota = []
+        seen_names = set()
+        
+        # Priority: Cloud Scout (Dynamic) -> Baseline (Manifesto)
+        for model in (cloud_recs + baseline_recs):
+            name = model.get("name")
+            if name and name not in seen_names:
+                consolidated_sota.append(model)
+                seen_names.add(name)
+        
+        # 4. Suggested Models (Simplified view of the baseline)
+        suggested = [
+            {"name": tier_data["recommended_speed"]["model"], "type": "speed", "size_gb": tier_data["recommended_speed"]["size_gb"]},
+            {"name": tier_data["recommended_intelligence"]["model"], "type": "intelligence", "size_gb": tier_data["recommended_intelligence"]["size_gb"]}
+        ]
+        
+        return {
+            "status": "success",
+            "tier": selected_tier,
+            "vram_detected": vram,
+            "engine_used": engine,
+            "resident": resident_models,
+            "sota": consolidated_sota,
+            "suggested": suggested,
+            "disclaimer": "SOTA recommendations are powered by the Strategic Oracle. Dynamic scouting is enabled via Hugging Face Cloud Intelligence."
+        }
+    except Exception as e:
+        print(f"[ERROR] Catalog failure: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/setup/recommendations")
+async def get_recommendations():
+    """Deprecated: Use /setup/catalog"""
+    from core.api import get_model_catalog
+    # This is a shim for backward compatibility if needed, but we'll move to catalog
+    return await get_model_catalog()
+
+@app.get("/setup/models")
+async def list_local_models():
+    """Deprecated: Use /setup/catalog"""
+    from core.api import get_model_catalog
+    return await get_model_catalog()
+
+@app.post("/setup/link-path")
+async def link_model_path(request: Request):
+    """
+    Creates a symlink from an absolute path to the /models directory.
+    Expects JSON: {"path": "/absolute/path/to/model.gguf"}
+    """
+    try:
+        data = await request.json()
+        external_path = data.get("path")
+        
+        if not external_path or not os.path.isabs(external_path):
+            raise HTTPException(status_code=400, detail="A valid absolute path is required")
+        
+        if not external_path.endswith(".gguf"):
+            raise HTTPException(status_code=400, detail="File must be a .gguf model")
+        
+        if not os.path.exists(external_path):
+            raise HTTPException(status_code=404, detail="Model file not found at specified path")
+        
+        # Validate GGUF signature (first 4 bytes should be 'GGUF')
+        with open(external_path, "rb") as f:
+            signature = f.read(4)
+            if signature != b"GGUF":
+                raise HTTPException(status_code=400, detail="Invalid GGUF signature")
+        
+        model_name = os.path.basename(external_path)
+        target_path = os.path.join("models", model_name)
+        
+        # Remove existing symlink/file if it exists
+        if os.path.exists(target_path) or os.path.islink(target_path):
+            os.remove(target_path)
+            
+        os.symlink(external_path, target_path)
+        
+        return {"status": "success", "message": f"Linked {model_name} to /models"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -165,6 +482,13 @@ async def get_agents_status():
     Returns the current model mapping and status for all active agents.
     """
     try:
+        if not os.path.exists(CONFIG_PATH):
+            return {
+                "status": "maintenance",
+                "message": "System awaiting configuration",
+                "agents": {}
+            }
+            
         with open(CONFIG_PATH, 'r') as f:
             config = yaml.safe_load(f) or {}
         
@@ -182,6 +506,13 @@ async def get_session_history(user_uid: str = "pm_user_001"):
     Retrieves the conversation history for a specific user from the Vault.
     """
     try:
+        if not os.path.exists(CONFIG_PATH):
+            return {
+                "status": "maintenance",
+                "message": "System awaiting configuration",
+                "history": []
+            }
+            
         from core.memory import VrtMemory
         memory = VrtMemory()
         history = memory.get_history(user_uid)
@@ -227,9 +558,55 @@ async def toggle_admin(request: ToggleRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+def calculate_dynamic_timeout(context_size: int = 8192) -> float:
+    """
+    Formula: Timeout = (Base_Delay + (Context_Size / 10k) * Multiplier)
+    """
+    base_delay = 1.5
+    multiplier = 0.5
+    return base_delay + (context_size / 10000) * multiplier
+
+async def process_adaptive_images(content: Any) -> Any:
+    """
+    Downscales images based on system tier to save VRAM.
+    """
+    from core.system_info import VrtSystemInfo
+    info = VrtSystemInfo()
+    tier = info.get_system_tier().get('tier', 'low')
+    
+    if not isinstance(content, list):
+        return content
+        
+    processed_content = []
+    for item in content:
+        if isinstance(item, dict) and item.get('type') == 'image':
+            # Adaptive Logic: Downscale on low/medium tiers
+            if tier in ['low', 'medium']:
+                try:
+                    img_data = base64.b64decode(item['data'])
+                    img = Image.open(io.BytesIO(img_data))
+                    
+                    # Max dimension for downscaling
+                    max_size = 1024 if tier == 'medium' else 512
+                    img.thumbnail((max_size, max_size))
+                    
+                    buffered = io.BytesIO()
+                    img.save(buffered, format="JPEG", quality=85)
+                    item['data'] = base64.b64encode(buffered.getvalue()).decode('utf-8')
+                    if 'metadata' not in item:
+                        item['metadata'] = {}
+                    item['metadata']['processed'] = f"downscaled_to_{max_size}"
+                except Exception as e:
+                    print(f"[ERROR] Image processing failed: {e}")
+            processed_content.append(item)
+        else:
+            processed_content.append(item)
+            
+    return processed_content
+
 class ChatRequest(BaseModel):
     user_uid: str
-    text: str
+    content: Any # Supports str or List[Dict]
     session_id: str = "global"
 
 @app.post("/chat")
@@ -242,11 +619,19 @@ async def chat(request: ChatRequest):
     
     controller = VrtCoreController()
     
+    # Handle multimodal content
+    content = request.content
+    if isinstance(content, str):
+        content = [{"text": content, "type": "text"}]
+    
+    # Apply adaptive image processing
+    processed_content = await process_adaptive_images(content)
+    
     # Create SMO from request
     smo = StandardMessageObject(
         adapter_id="Web",
         user_uid=request.user_uid,
-        content={"text": request.text, "type": "text"},
+        content=processed_content,
         metadata={"session_id": request.session_id}
     )
     

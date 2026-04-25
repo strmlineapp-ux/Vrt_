@@ -10,10 +10,11 @@ class StandardMessageObject:
     """
     adapter_id: str
     user_uid: str
-    content: Dict[str, Any]  # Expected keys: 'text', 'type'
+    content: Any  # Supports Dict for simple text or List[Dict] for multimodal (text/image)
     metadata: Dict[str, Any] = field(default_factory=dict)
     timestamp_utc: str = field(default_factory=lambda: datetime.utcnow().isoformat())
 
     def __post_init__(self):
-        if 'text' not in self.content or 'type' not in self.content:
-            raise ValueError("Content must contain 'text' and 'type' keys.")
+        # Ensure content is not empty
+        if not self.content:
+            raise ValueError("Content cannot be empty.")

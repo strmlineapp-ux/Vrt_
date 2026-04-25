@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VRT_ | Dynamic Agent Workspace</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        .gauge-transition {
+            transition: width 0.5s ease-in-out, background-color 0.5s ease;
+        }
+
+        .drop-zone-active {
+            border-color: #3b82f6;
+            background-color: #eff6ff;
+        }
+
+        .reasoning-trace {
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.85rem;
+        }
+    </style>
+</head>
+
+<body class="bg-slate-50 text-slate-900 h-screen flex flex-col">
+
+    <!-- Top Navigation / Telemetry Bar -->
+    <header class="bg-white border-b border-slate-200 px-6 py-3 flex justify-between items-center shadow-sm">
+        <div class="flex items-center gap-4">
+            <h1 class="text-xl font-bold tracking-tighter text-slate-800">VRT_<span
+                    class="text-blue-600">WORKSPACE</span></h1>
+            <div id="connection-status"
+                class="flex items-center gap-2 text-xs font-medium text-green-600 bg-green-50 px-2 py-1 rounded-full">
+                <span class="w-2 h-2 bg-green-500 rounded-full animate-pulse"></span>
+                CORE ONLINE
+            </div>
+        </div>
+
+        <!-- Resource Telemetry Gauge (The Fuel Gauge) -->
+        <div class="flex items-center gap-6">
+            <div class="flex flex-col items-end">
+                <div class="flex justify-between w-64 text-[10px] font-bold text-slate-500 uppercase mb-1">
+                    <span>System Resource Load</span>
+                    <span id="usage-percent">0%</span>
+                </div>
+                <div class="w-64 h-3 bg-slate-200 rounded-full overflow-hidden relative">
+                    <!-- Safety Cap Marker (80%) -->
+                    <div class="absolute left-[80%] top-0 bottom-0 w-0.5 bg-red-500 z-10 shadow-sm"
+                        title="80% Safety Cap"></div>
+                    <!-- Dynamic Gauge -->
+                    <div id="resource-gauge" class="h-full bg-blue-500 gauge-transition" style="width: 0%"></div>
+                </div>
+            </div>
+            <button onclick="window.location.href='/'"
+                class="text-xs font-medium text-slate-400 hover:text-slate-600 transition-colors">
+                ← EXIT TO SLING
+            </button>
+        </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden">
+        <!-- Left Panel: Agent Controls & Reasoning Trace -->
+        <aside class="w-80 bg-white border-r border-slate-200 flex flex-col">
+            <div class="p-4 border-b border-slate-100">
+                <h2 class="text-xs font-bold text-slate-400 uppercase mb-4">Active Agent</h2>
+                <select id="agent-selector"
+                    class="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg text-sm font-medium focus:ring-2 focus:ring-blue-500 outline-none">
+                    <option value="Vrt_Secretary">Vrt_Secretary (General)</option>
+                    <option value="Vrt_Writer">Vrt_Writer (Creative)</option>
+                    <option value="Vrt_Admin">Vrt_Admin (System)</option>
+                </select>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4">
+                <h2 class="text-xs font-bold text-slate-400 uppercase mb-3">Reasoning Trace</h2>
+                <div id="reasoning-trace" class="reasoning-trace text-slate-600 space-y-3">
+                    <p class="italic text-slate-400">Awaiting input to generate trace...</p>
+                </div>
+            </div>
+
+            <div class="p-4 bg-slate-50 border-t border-slate-200">
+                <div class="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase mb-2">
+                    <span>Hardware Tier</span>
+                    <span id="hw-tier" class="text-blue-600">Detecting...</span>
+                </div>
+                <div id="tier-badge"
+                    class="text-xs p-2 bg-white border border-slate-200 rounded text-center font-medium text-slate-600">
+                    Scanning System Specs...
+                </div>
+            </div>
+        </aside>
+
+        <!-- Center Panel: Chat Interface -->
+        <section class="flex-1 flex flex-col bg-white relative">
+            <!-- Messages Area -->
+            <div id="chat-window" class="flex-1 overflow-y-auto p-6 space-y-6">
+                <div class="max-w-3xl mx-auto text-center py-20">
+                    <div
+                        class="w-16 h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4 text-2xl font-bold">
+                        V</div>
+                    <h3 class="text-xl font-semibold text-slate-800">Welcome to the Workspace</h3>
+                    <p class="text-slate-500 text-sm mt-2">Hardware-adaptive environment active. <br>Drag and drop
+                        images or type below to begin.</p>
+                </div>
+            </div>
+
+            <!-- Input Area -->
+            <div class="p-6 border-t border-slate-100">
+                <div class="max-w-4xl mx-auto">
+                    <!-- Multimodal Drop Zone -->
+                    <div id="drop-zone"
+                        class="mb-4 border-2 border-dashed border-slate-200 rounded-xl p-4 text-center transition-all cursor-pointer hover:border-blue-300 group">
+                        <input type="file" id="file-input" multiple accept="image/*" class="hidden">
+                        <div class="flex flex-col items-center gap-2">
+                            <span class="text-2xl group-hover:scale-110 transition-transform">🖼️</span>
+                            <p class="text-xs text-slate-400 font-medium">Drop images here or <span
+                                    class="text-blue-500">browse</span></p>
+                        </div>
+                        <!-- Image Preview Grid -->
+                        <div id="image-previews" class="flex gap-2 mt-3 overflow-x-auto pb-2"></div>
+                    </div>
+
+                    <div class="flex gap-3">
+                        <input type="text" id="user-input"
+                            class="flex-1 p-3 bg-slate-100 border-transparent rounded-xl text-sm focus:bg-white focus:ring-2 focus:ring-blue-500 outline-none transition-all"
+                            placeholder="Message the agent...">
+                        <button id="send-btn"
+                            class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-xl text-sm font-bold transition-all shadow-lg shadow-blue-200 active:scale-95">
+                            SEND
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <script src="/static/js/workspace.js"></script>
+</body>
+
+</html>

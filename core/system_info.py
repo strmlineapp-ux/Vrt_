@@ -1,6 +1,7 @@
 import os
 import platform
 import subprocess
+from pathlib import Path
 try:
     import psutil
 except ImportError:
@@ -46,16 +47,31 @@ class VrtSystemInfo:
             total_ram = 0.0
             available_ram = 0.0
         
-        # Apple Silicon Detection
-        # Apple Silicon machines usually report 'arm64' on macOS
+        # OS-Aware VRAM Detection
         is_apple_silicon = (cpu_arch == 'arm64' and platform.system() == 'Darwin')
-        
         unified_memory = 0.0
-        if is_apple_silicon:
-            # On Apple Silicon, VRAM is part of the Unified Memory.
-            # We can get a more accurate reading of the total memory available to the GPU
-            # via sysctl or by simply using the total RAM as a baseline for the budget.
-            unified_memory = total_ram
+
+        if platform.system() == 'Darwin':
+            if is_apple_silicon:
+                # Apple Silicon: Unified Memory
+                unified_memory = total_ram
+            else:
+                # Intel Mac: Try to find discrete GPU VRAM (simplified)
+                unified_memory = total_ram * 0.5
+        elif platform.system() == 'Windows' or platform.system() == 'Linux':
+            # NVIDIA VRAM Detection via nvidia-smi
+            try:
+                vram_output = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=memory.total", "--format=csv,nounits,noheader"],
+                    encoding='utf-8'
+                ).strip()
+                if vram_output:
+                    unified_memory = float(vram_output.split('\\n')[0]) / 1024 # Convert MB to GB
+            except Exception:
+                # Fallback: 70% of System RAM for CPU offloading
+                unified_memory = total_ram * 0.7
+        else:
+            unified_memory = total_ram * 0.7
             
         return SystemSpecs(
             cpu_arch=cpu_arch,
@@ -129,7 +145,8 @@ class VrtSystemInfo:
         Checks if the requested model size fits within 90% of available unified memory.
         Returns True if it fits, False otherwise.
         """
-        budget = self.specs.unified_memory_gb * 0.9
+        # Enforce the 80% VRAM limit as per the new Sovereign Cloud Scout spec
+        budget = self.specs.unified_memory_gb * 0.8
         return model_size_gb <= budget
 
 if __name__ == "__main__":

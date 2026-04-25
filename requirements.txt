@@ -4,3 +4,9 @@ uvicorn
 PyYAML
 httpx
 cryptography
+psycopg2-binary
+gradio_client
+pandas
+pyarrow
+python-dotenv
+huggingface_hub

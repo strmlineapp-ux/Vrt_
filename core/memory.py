@@ -1,34 +1,48 @@
-import sqlite3
 import os
 import yaml
 from typing import List, Dict, Any
+from datetime import datetime
+from sqlalchemy import create_engine, Column, Integer, String, DateTime, text
+from sqlalchemy.ext.declarative import declarative_base
+from sqlalchemy.orm import sessionmaker
 from models import StandardMessageObject
 from cryptography.fernet import Fernet
 import base64
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
+Base = declarative_base()
+
+class Message(Base):
+    __tablename__ = 'messages'
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_uid = Column(String, nullable=False, index=True)
+    role = Column(String, nullable=False)
+    content = Column(String, nullable=False)
+    timestamp = Column(DateTime, default=datetime.utcnow)
+
 class VrtMemory:
     """
     The Vault: Sovereign Persistence Layer.
-    Uses SQLite to store long-term conversational history, ensuring agents
-    maintain continuity across system reboots.
+    Uses SQLAlchemy to support both local SQLite and remote PostgreSQL.
     """
     
-    def __init__(self, db_path: str = 'vault/memory/vrt_sessions.db', max_window: int = 10):
-        self.db_path = db_path
-        self.max_window = max_window
-        
-        # Load Master Key for Encryption
+    def __init__(self, db_url: str = None, max_window: int = 10):
+        # Load config for DB URL and Master Key
         try:
             with open('config.yaml', 'r') as f:
-                config = yaml.safe_load(f)
+                config = yaml.safe_load(f) or {}
+                db_url = db_url or config.get('DATABASE_URL', 'sqlite:///vault/memory/vrt_sessions.db')
                 master_key = config.get('VRT_MASTER_KEY', 'default-fallback-key-32-chars-!!')
         except Exception:
+            db_url = db_url or 'sqlite:///vault/memory/vrt_sessions.db'
             master_key = 'default-fallback-key-32-chars-!!'
+
+        self.db_url = db_url
+        self.max_window = max_window
         
         # Derive a 32-byte key for Fernet
-        salt = b'vrt_sovereign_salt' # Fixed salt for local persistence
+        salt = b'vrt_sovereign_salt'
         kdf = PBKDF2HMAC(
             algorithm=hashes.SHA256(),
             length=32,
@@ -38,29 +52,50 @@ class VrtMemory:
         key = base64.urlsafe_b64encode(kdf.derive(master_key.encode()))
         self.cipher = Fernet(key)
         
-        # Ensure directory exists
-        os.makedirs(os.path.dirname(self.db_path), exist_ok=True)
+        # Ensure directory exists for SQLite
+        if self.db_url.startswith('sqlite'):
+            path = self.db_url.replace('sqlite:///', '')
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+        
         self._init_db()
 
     def _init_db(self):
-        """Initializes the SQLite schema for session storage."""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS messages (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    user_uid TEXT NOT NULL,
-                    role TEXT NOT NULL,
-                    content TEXT NOT NULL,
-                    timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_user_uid ON messages(user_uid)")
-            conn.commit()
+        """Initializes the database schema using SQLAlchemy."""
+        if self.db_url.startswith('postgresql'):
+            self._ensure_postgres_db_exists()
+            
+        self.engine = create_engine(self.db_url)
+        Base.metadata.create_all(self.engine)
+        self.Session = sessionmaker(bind=self.engine)
+
+    def _ensure_postgres_db_exists(self):
+        """Ensures the PostgreSQL database exists before connecting."""
+        try:
+            from sqlalchemy.engine import make_url
+            url = make_url(self.db_url)
+            db_name = url.database
+            
+            if not db_name:
+                return
+
+            # Connect to 'postgres' default db to create the target db
+            admin_url = url.set(database='postgres')
+            admin_engine = create_engine(admin_url)
+            
+            with admin_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                # Check if db exists
+                result = conn.execute(text(f"SELECT 1 FROM pg_database WHERE datname = '{db_name}'"))
+                if not result.fetchone():
+                    conn.execute(text(f"CREATE DATABASE {db_name}"))
+        except Exception as e:
+            # We log this as a warning because the DB might already exist or
+            # the user might not have permission to create DBs (which is fine if it already exists)
+            print(f"VrtMemory: Postgres DB check/creation notice: {e}")
 
 
     def save_message(self, user_uid: str, smo: StandardMessageObject):
         """
-        Saves a Standard Message Object to the SQLite Vault.
+        Saves a Standard Message Object to the Vault.
         """
         role = "user" if smo.adapter_id != "VRT_CORE" else "assistant"
         content = smo.content.get('text', '')
@@ -68,12 +103,16 @@ class VrtMemory:
         # Encrypt content before saving
         encrypted_content = self.cipher.encrypt(content.encode()).decode()
         
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                "INSERT INTO messages (user_uid, role, content) VALUES (?, ?, ?)",
-                (user_uid, role, encrypted_content)
-            )
-            conn.commit()
+        session = self.Session()
+        try:
+            new_msg = Message(user_uid=user_uid, role=role, content=encrypted_content)
+            session.add(new_msg)
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     def get_history(self, user_uid: str, limit: int = None) -> List[Dict[str, Any]]:
         """
@@ -82,28 +121,28 @@ class VrtMemory:
         if limit is None:
             limit = self.max_window
             
-        with sqlite3.connect(self.db_path) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.execute(
-                "SELECT role, content, timestamp FROM messages WHERE user_uid = ? ORDER BY id DESC LIMIT ?",
-                (user_uid, limit)
-            )
+        session = self.Session()
+        try:
+            messages = session.query(Message).filter(Message.user_uid == user_uid)\
+                .order_by(Message.id.desc()).limit(limit).all()
             
             rows = []
-            for row in cursor.fetchall():
+            for msg in messages:
                 # Decrypt content
                 try:
-                    decrypted_content = self.cipher.decrypt(row['content'].encode()).decode()
+                    decrypted_content = self.cipher.decrypt(msg.content.encode()).decode()
                 except Exception:
                     decrypted_content = "[Decryption Error]"
                 
                 rows.append({
-                    'role': row['role'],
+                    'role': msg.role,
                     'content': decrypted_content,
-                    'timestamp': row['timestamp']
+                    'timestamp': msg.timestamp
                 })
             
             return rows[::-1]
+        finally:
+            session.close()
 
     def format_context(self, user_uid: str) -> str:
         """
@@ -122,15 +161,27 @@ class VrtMemory:
 
     def purge_user_history(self, user_uid: str):
         """Securely deletes all history for a specific user."""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("DELETE FROM messages WHERE user_uid = ?", (user_uid,))
-            conn.commit()
+        session = self.Session()
+        try:
+            session.query(Message).filter(Message.user_uid == user_uid).delete()
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
     def purge_all_history(self):
         """Wipes the entire Vault."""
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("DELETE FROM messages")
-            conn.commit()
+        session = self.Session()
+        try:
+            session.query(Message).delete()
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
 
 if __name__ == "__main__":
     # Quick test
