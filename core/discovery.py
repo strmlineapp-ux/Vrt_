@@ -36,20 +36,30 @@ def find_binary(binary_name: str) -> Optional[str]:
 def get_engine_status() -> Dict[str, str]:
     """
     Checks the status of required inference engines.
-    Returns a dictionary mapping engine name to status ('installed' or 'missing').
+    Returns a dictionary mapping engine name to status ('installed', 'running', or 'missing').
     """
     engines = {
         "ollama": "ollama",
-        "llama_cpp": "llama-server"
+        "llama_cpp": "llama-server",
+        "omlx": "omlx",
     }
-    
+
     status = {}
     for key, binary in engines.items():
         if find_binary(binary):
-            status[key] = "installed"
+            # oMLX may be installed but not running - check if port 8080 responds
+            if key == "omlx":
+                try:
+                    import urllib.request
+                    urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=2)
+                    status[key] = "running"
+                except Exception:
+                    status[key] = "installed"  # installed but not serving
+            else:
+                status[key] = "installed"
         else:
             status[key] = "missing"
-            
+
     return status
 
 def get_binary_version(binary_name: str) -> Optional[str]:
@@ -188,6 +198,11 @@ class DiscoveryManager:
                 "format": "Ollama Library",
                 "tags": ["ollama"],
                 "extension": "library"
+            },
+            "omlx": {
+                "format": "oMLX Cloud",
+                "tags": ["omlx"],
+                "extension": "api"  # oMLX serves models dynamically, no local files needed
             },
             "mlx": {
                 "format": "MLX",

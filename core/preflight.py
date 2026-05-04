@@ -232,7 +232,7 @@ class SovereignPreflight:
         Returns (success, message).
         """
         try:
-            from services.inference import InferenceManager
+            from vrt_services.inference import InferenceManager
             manager = InferenceManager(provider_type=provider_type)
             
             if not manager.is_healthy():
@@ -240,7 +240,10 @@ class SovereignPreflight:
             
             # Simple warm-up prompt
             response = manager.generate(prompt="Say 'VRT_ Online'", system_prompt="Be concise.")
-            
+
+            if "Error:" in response:
+                return False, f"Engine {provider_type} is healthy, but model inference failed: {response}"
+
             if "VRT_" in response or len(response) > 0:
                 return True, f"Warm-up successful: {response}"
             else:

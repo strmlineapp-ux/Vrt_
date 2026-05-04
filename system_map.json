@@ -1,0 +1,97 @@
+{
+    ".": [
+        "README_SOVEREIGN.md",
+        "vrt_system.log",
+        "models.py",
+        "requirements.txt",
+        "Xconfig.yaml",
+        "architect_manifest.yaml",
+        "SPEC.md",
+        "base_adapter.py",
+        "start.sh"
+    ],
+    "core": [
+        "controller.py",
+        "engines_manifest.json",
+        "leaderboard.py",
+        "memory.py",
+        "discovery.py",
+        "system_info.py",
+        "logger.py",
+        "api.py",
+        "manifest.json",
+        "preflight.py"
+    ],
+    "tests": [
+        "test_web_flow.py",
+        "test_vault_security.py",
+        "test_sovereign_verification.py",
+        "test_agent_flow.py",
+        "test_final_stress_test.py",
+        "test_dual_agent_flow.py",
+        "test_safety_flow.py",
+        "test_whatsapp_flow.py",
+        "verify_system.py",
+        "test_sling_flow.py"
+    ],
+    "models": [],
+    "models/.cache": [],
+    "models/.cache/huggingface": [],
+    "models/.cache/huggingface/download": [
+        "model.gguf.lock"
+    ],
+    "docs": [
+        "ARCHITECTURE.md",
+        "SECURITY_PROTOCOLS.md",
+        "BOOTSTRAP_PROCESS.md",
+        "SETUP_GUIDE.md"
+    ],
+    "adapters": [
+        "vrt_execution_plan.md",
+        "web_adapter.py",
+        "whatsapp_adapter.py"
+    ],
+    "adapters/static": [],
+    "adapters/static/css": [
+        "style.css"
+    ],
+    "adapters/static/js": [
+        "workspace.js",
+        "wizard.js"
+    ],
+    "adapters/templates": [
+        "index.html",
+        "workspace.html"
+    ],
+    "scratch": [],
+    "logs": [
+        "secretary.log",
+        "admin.log",
+        "writer.log"
+    ],
+    "services": [
+        "secretary.py",
+        "admin.py",
+        "inference.py",
+        "writer.py",
+        "safety.py"
+    ],
+    "vault": [
+        "session_global.json",
+        "session_sess_safety_001.json",
+        "session_sess_memory_test_001.json",
+        "session_sess_stress_test_final.json"
+    ],
+    "vault/memory": [
+        "vrt_sessions.db"
+    ],
+    "vault/sessions": [
+        "user_2.json",
+        "user_3.json",
+        "user_4.json",
+        "user_bob.json",
+        "user_alice.json",
+        "user_0.json",
+        "user_1.json"
+    ]
+}

@@ -55,9 +55,9 @@ class VrtCoreController:
                     return "SECURITY: Level 2 Handshake required in the Sling."
 
             # 3. All checks passed - Route to appropriate Agent
-            from services.secretary import VrtSecretary
-            from services.writer import VrtWriter
-            from services.safety import VrtSafety
+            from vrt_services.secretary import VrtSecretary
+            from vrt_services.writer import VrtWriter
+            from vrt_services.safety import VrtSafety
             from core.memory import VrtMemory
             from core.logger import vrt_logger
             
@@ -77,21 +77,21 @@ class VrtCoreController:
             # 1. Admin Routing (Highest Priority)
             admin_keywords = ['specs', 'hardware', 'vram', 'system info', 'diagnostics', 'admin', 'setup']
             if any(keyword in content_text for keyword in admin_keywords):
-                from services.admin import VrtAdmin
+                from vrt_services.admin import VrtAdmin
                 admin_cfg = agent_mapping.get('Vrt_Admin', {})
                 admin = VrtAdmin(config=admin_cfg)
                 response = admin.handle_request(smo, context=context)
             
             # 2. Writer Routing
             elif any(keyword in content_text for keyword in ['write', 'draft', 'email', 'report', 'content', 'letter', 'document']):
-                from services.writer import VrtWriter
+                from vrt_services.writer import VrtWriter
                 writer_cfg = agent_mapping.get('Vrt_Writer', {})
                 writer = VrtWriter(config=writer_cfg)
                 response = writer.handle_request(smo, context=context)
             
             # 3. Default: Secretary Routing
             else:
-                from services.secretary import VrtSecretary
+                from vrt_services.secretary import VrtSecretary
                 sec_cfg = agent_mapping.get('Vrt_Secretary', {})
                 secretary = VrtSecretary(config=sec_cfg)
                 response = secretary.handle_request(smo, context=context)

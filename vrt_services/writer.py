@@ -1,4 +1,4 @@
-from services.inference import InferenceBridge
+from vrt_services.inference import InferenceBridge
 from models import StandardMessageObject
 
 class VrtWriter:

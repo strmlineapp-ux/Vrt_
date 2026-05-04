@@ -1,4 +1,5 @@
 from fastapi import FastAPI, HTTPException, Request, Response
+from typing import List, Optional, Any
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -64,7 +65,6 @@ async def health_check():
                 try:
                     # Llama.cpp servers usually have /health or we can just check the root
                     # Use dynamic timeout based on a default context size (e.g. 8k)
-                    from core.api import calculate_dynamic_timeout
                     timeout = calculate_dynamic_timeout(8192)
                     response = await client.get(f"{url}/health", timeout=timeout)
                     if response.status_code == 200:
@@ -205,6 +205,8 @@ async def download_model(request: Request):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
+import traceback
+
 @app.post("/setup/warmup")
 async def warmup_engine(request: Request):
     """
@@ -215,15 +217,16 @@ async def warmup_engine(request: Request):
     try:
         data = await request.json()
         provider = data.get("provider", "ollama")
-        
+
         preflight = SovereignPreflight()
         success, message = preflight.warmup_check(provider)
-        
+
         if success:
             return {"status": "success", "message": message}
         else:
             raise HTTPException(status_code=500, detail=message)
     except Exception as e:
+        print(traceback.format_exc())
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/setup/db-config")
@@ -431,9 +434,12 @@ async def auto_config():
         from core.system_info import VrtSystemInfo
         info = VrtSystemInfo()
         tier_data = info.get_system_tier()
-        
-        with open(CONFIG_PATH, 'r') as f:
-            config = yaml.safe_load(f) or {}
+
+        try:
+            with open(CONFIG_PATH, 'r') as f:
+                config = yaml.safe_load(f) or {}
+        except FileNotFoundError:
+            config = {}
         
         # Generate AGENT_MAPPING based on recommendations
         recommendations = tier_data['recommendations']

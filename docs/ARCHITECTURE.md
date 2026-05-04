@@ -16,7 +16,7 @@ The system uses an Adapter Pattern to normalize inputs into **Standard Message O
 - **Web Adapter**: FastAPI-based interface.
 - **WhatsApp Adapter**: JSON-based bridge for external communication.
 
-### 3. The Agent Squad (`services/`)
+### 3. The Agent Squad (`vrt_services/`)
 - **Vrt_Secretary**: Handles scheduling, coordination, and initial triage.
 - **Vrt_Writer**: Specializes in high-impact, evocative content creation.
 - **Vrt_Safety**: The guardian that grades responses (SAFE, UNSAFE, DESTRUCTIVE).

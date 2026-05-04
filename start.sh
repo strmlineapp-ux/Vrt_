@@ -7,7 +7,7 @@ echo "🚀 Igniting VRT_ Sovereign Core..."
 
 # 0. Sovereign Preflight Guardrail
 echo "🛡️  Initiating Preflight Guardrail..."
-python3 core/preflight.py
+./.venv/bin/python3 core/preflight.py
 if [ $? -ne 0 ]; then
     echo "❌ Preflight failed. Please resolve the issues above before igniting."
     exit 1
@@ -15,7 +15,7 @@ fi
 
 # 0. Dependency Enforcement
 # We ensure requirements are met before the preflight logic runs
-pip3 install -r requirements.txt --quiet
+./.venv/bin/pip install -r requirements.txt --quiet
 
 # 1. Start LLM Servers (Llama.cpp)
 # We launch these in the background. 
@@ -38,4 +38,4 @@ echo "  - Vrt_Admin started on port 8082"
 echo "🧠 Launching VRT_ Core API..."
 # We use python3 -m uvicorn to ensure the package is found even if not in PATH
 # We run this in the foreground so the user can see the logs
-python3 -m uvicorn core.api:app --host 0.0.0.0 --port 8000 --reload
+./.venv/bin/python3 -m uvicorn core.api:app --host 0.0.0.0 --port 8000 --reload

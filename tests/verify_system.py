@@ -55,11 +55,11 @@ def test_logging_flow():
     for case in test_cases:
         print(f"Processing {case['name']}...")
         # Mock the agent response
-        with patch('services.secretary.VrtSecretary.handle_request') as mock_handle:
+        with patch('vrt_services.secretary.VrtSecretary.handle_request') as mock_handle:
             mock_handle.return_value = "Agent response"
             
             # Mock the safety filter to ensure consistent grading for the test
-            with patch('services.safety.VrtSafety.sanitize') as mock_sanitize:
+            with patch('vrt_services.safety.VrtSafety.sanitize') as mock_sanitize:
                 if case['name'] == "Safe Message":
                     mock_sanitize.return_value = ("Agent response", "SAFE")
                 elif case['name'] == "Unsafe Message (Triggering Safety)":
